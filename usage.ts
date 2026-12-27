@@ -1,12 +1,10 @@
-import { AppServer, log, type Logger } from "./app_server.ts";
-
 interface UsageWindow {
   used_percent?: number;
   reset_at?: number;
   limit_window_seconds?: number;
 }
 
-interface Usage {
+export interface Usage {
   rate_limit?: {
     primary_window?: UsageWindow;
     secondary_window?: UsageWindow;
@@ -138,116 +136,4 @@ export function usageMetrics(usage: Usage): string {
     ["", credits?.balance?.trim() ? Number(credits.balance) : undefined],
   ]);
   return lines.join("\n") + "\n";
-}
-
-export function createHandler(
-  source: { readRateLimits(): Promise<unknown> },
-  logger: Logger = log,
-  now: () => number = () => performance.now(),
-): (request: Request) => Promise<Response> {
-  const cacheTtlMs = 270_000;
-  let cached: { usage: Usage; expiresAt: number } | undefined;
-  let pending: Promise<Usage> | undefined;
-
-  async function readUsage(): Promise<Usage> {
-    if (cached && now() < cached.expiresAt) return cached.usage;
-    if (pending) return pending;
-    pending = (async () => {
-      const usage = rateLimitsUsage(await source.readRateLimits());
-      cached = { usage, expiresAt: now() + cacheTtlMs };
-      return usage;
-    })();
-    try {
-      return await pending;
-    } finally {
-      pending = undefined;
-    }
-  }
-
-  return async (request) => {
-    const path = new URL(request.url).pathname;
-    if (path !== "/metrics" && path !== "/usage") {
-      return new Response("Not found\n", { status: 404 });
-    }
-    if (request.method !== "GET") {
-      return new Response("Method not allowed\n", {
-        status: 405,
-        headers: { Allow: "GET" },
-      });
-    }
-    if (path === "/usage") {
-      try {
-        return Response.json(await readUsage());
-      } catch (e) {
-        logger("usage_failed", { error: String(e) });
-        return Response.json({ error: "Usage collection failed" }, {
-          status: 502,
-        });
-      }
-    }
-    let metrics = "";
-    let success = 0;
-    const started = performance.now();
-    try {
-      metrics = usageMetrics(await readUsage());
-      success = 1;
-    } catch (e) {
-      logger("scrape_failed", { error: String(e) });
-    }
-    metrics +=
-      "# HELP codex_usage_scrape_success Whether usage collection succeeded.\n";
-    metrics += "# TYPE codex_usage_scrape_success gauge\n";
-    metrics += `codex_usage_scrape_success ${success}\n`;
-    metrics +=
-      "# HELP codex_usage_scrape_duration_seconds Usage collection duration.\n";
-    metrics += "# TYPE codex_usage_scrape_duration_seconds gauge\n";
-    metrics += `codex_usage_scrape_duration_seconds ${
-      (performance.now() - started) / 1000
-    }\n`;
-    return new Response(metrics, {
-      headers: { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" },
-    });
-  };
-}
-
-if (import.meta.main) {
-  const port = Number(Deno.env.get("PORT") ?? "30090");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("PORT must be an integer between 1 and 65535");
-  }
-  const timeout = Number(Deno.env.get("CODEX_RPC_TIMEOUT_MS") ?? "10000");
-  if (!Number.isInteger(timeout) || timeout <= 0) {
-    throw new Error("CODEX_RPC_TIMEOUT_MS must be a positive integer");
-  }
-  const client = new AppServer(
-    [Deno.env.get("CODEX_BIN") ?? "codex", "app-server"],
-    timeout,
-    log,
-  );
-  const server = Deno.serve(
-    {
-      hostname: Deno.env.get("HOST") ?? "0.0.0.0",
-      port,
-      onListen: ({ hostname, port }) =>
-        log("exporter_started", { hostname, port }),
-    },
-    createHandler(client),
-  );
-  let stopping = false;
-  const shutdown = async () => {
-    if (stopping) return;
-    stopping = true;
-    log("exporter_stopping");
-    await client.close();
-    await server.shutdown();
-  };
-  Deno.addSignalListener("SIGINT", shutdown);
-  Deno.addSignalListener("SIGTERM", shutdown);
-  try {
-    await server.finished;
-  } finally {
-    await client.close();
-    Deno.removeSignalListener("SIGINT", shutdown);
-    Deno.removeSignalListener("SIGTERM", shutdown);
-  }
 }

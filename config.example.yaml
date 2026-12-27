@@ -1,0 +1,12 @@
+# すべて省略可能。記載値は既定値。
+host: 0.0.0.0
+port: 30090
+
+# 取得した使用量を保持し、再取得せずに返す秒数。0 で無効。
+cache_ttl_seconds: 270
+
+codex:
+  command: [codex, app-server]
+  rpc_timeout_seconds: 10
+  # 停止時、SIGTERM から SIGKILL までの猶予。
+  kill_timeout_seconds: 1

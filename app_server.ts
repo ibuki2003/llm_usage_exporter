@@ -1,17 +1,4 @@
-export type Logger = (
-  event: string,
-  fields?: Record<string, unknown>,
-) => void;
-
-export const log: Logger = (event, fields = {}) => {
-  console.error(
-    [
-      new Date().toISOString(),
-      event.replaceAll("_", " "),
-      ...Object.entries(fields).map(([key, value]) => `${key}=${value}`),
-    ].join(" | "),
-  );
-};
+import { log, type Logger } from "./log.ts";
 
 interface Pending {
   resolve: (result: unknown) => void;
@@ -50,8 +37,9 @@ export class AppServer {
   private closed = false;
 
   constructor(
-    private readonly command = ["codex", "app-server"],
-    private readonly timeoutMs = 10_000,
+    private readonly command: string[],
+    private readonly timeoutMs: number,
+    private readonly killTimeoutMs: number,
     private readonly logger: Logger = log,
   ) {}
 
@@ -199,7 +187,7 @@ export class AppServer {
       const timer = setTimeout(() => {
         this.logger("app_server_kill", { pid: session.child.pid });
         kill("SIGKILL");
-      }, 1000);
+      }, this.killTimeoutMs);
       try {
         await session.child.status;
       } finally {
