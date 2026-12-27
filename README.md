@@ -8,8 +8,10 @@ Codex と Claude のサブスクリプション使用量(レート制限の消�
 
 ```sh
 cp config.example.yaml config.yaml
-deno task start config.yaml
+deno task start
 ```
+
+別の場所の設定を使うときは `deno task start <path>` のように渡す。
 
 設定項目は [config.example.yaml](config.example.yaml) を参照。
 

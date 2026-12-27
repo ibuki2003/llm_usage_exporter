@@ -24,8 +24,8 @@ const schema = z.strictObject({
 
 export type Config = z.infer<typeof schema>;
 
-export function loadConfig(path?: string): Config {
-  const raw = path === undefined ? {} : parse(Deno.readTextFileSync(path));
+export function loadConfig(path = "config.yaml"): Config {
+  const raw = parse(Deno.readTextFileSync(path));
   const result = schema.safeParse(raw ?? {});
   if (!result.success) {
     throw new Error(`Invalid ${path}:\n${z.prettifyError(result.error)}`);
