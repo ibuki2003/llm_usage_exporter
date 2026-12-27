@@ -1,3 +1,5 @@
+import { metric, type Sample } from "../prometheus.ts";
+
 interface UsageWindow {
   used_percent?: number;
   reset_at?: number;
@@ -67,18 +69,9 @@ export function rateLimitsUsage(result: unknown): Usage {
 }
 
 export function usageMetrics(usage: Usage): string {
-  const lines: string[] = [];
-  function gauge(
-    name: string,
-    help: string,
-    samples: Array<[string, number | undefined]>,
-  ) {
-    lines.push(`# HELP ${name} ${help}`, `# TYPE ${name} gauge`);
-    for (const [labels, value] of samples) {
-      if (typeof value === "number" && Number.isFinite(value)) {
-        lines.push(`${name}${labels} ${value}`);
-      }
-    }
+  const families: string[] = [];
+  function gauge(name: string, help: string, samples: Sample[]) {
+    families.push(metric("gauge", name, help, samples));
   }
 
   const windows = [
@@ -111,14 +104,14 @@ export function usageMetrics(usage: Usage): string {
     gauge(
       `codex_usage_${suffix}`,
       help,
-      windows.map(([name, window]) => [`{window="${name}"}`, window?.[field]]),
+      windows.map(([name, window]) => [{ window: name }, window[field]]),
     );
   }
 
   const credits = usage.credits;
   gauge("codex_credits_available", "Whether credits are available.", [
     [
-      "",
+      {},
       typeof credits?.has_credits === "boolean"
         ? Number(credits.has_credits)
         : undefined,
@@ -126,14 +119,14 @@ export function usageMetrics(usage: Usage): string {
   ]);
   gauge("codex_credits_unlimited", "Whether credits are unlimited.", [
     [
-      "",
+      {},
       typeof credits?.unlimited === "boolean"
         ? Number(credits.unlimited)
         : undefined,
     ],
   ]);
   gauge("codex_credits_balance", "Remaining credit balance.", [
-    ["", credits?.balance?.trim() ? Number(credits.balance) : undefined],
+    [{}, credits?.balance?.trim() ? Number(credits.balance) : undefined],
   ]);
-  return lines.join("\n") + "\n";
+  return families.join("");
 }

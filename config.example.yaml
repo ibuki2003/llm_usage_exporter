@@ -1,12 +1,20 @@
-# すべて省略可能。記載値は既定値。
+# 記載値は、claude.credentials_path を除き既定値。
 host: 0.0.0.0
 port: 30090
 
-# 取得した使用量を保持し、再取得せずに返す秒数。0 で無効。
-cache_ttl_seconds: 270
-
 codex:
+  # 取得した使用量を保持し、再取得せずに返す秒数。0 で無効。
+  cache_ttl_seconds: 270
   command: [codex, app-server]
   rpc_timeout_seconds: 10
   # 停止時、SIGTERM から SIGKILL までの猶予。
   kill_timeout_seconds: 1
+
+# このセクションを省略すると Claude の使用量は取得しない。
+claude:
+  # 必須。`claude /login` が保存する認証情報。取得のたびに読み直す。
+  credentials_path: ~/.claude/.credentials.json
+  cache_ttl_seconds: 120
+  fetch_timeout_seconds: 10
+  # 連続失敗時の再試行間隔 (2^失敗回数 × cache_ttl_seconds) の上限。
+  max_backoff_seconds: 3600

@@ -1,4 +1,4 @@
-import { log, type Logger } from "./log.ts";
+import { log, type Logger } from "../log.ts";
 
 interface Pending {
   resolve: (result: unknown) => void;

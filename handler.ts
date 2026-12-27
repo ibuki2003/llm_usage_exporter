@@ -1,72 +1,52 @@
-import { log, type Logger } from "./log.ts";
-import { rateLimitsUsage, type Usage, usageMetrics } from "./usage.ts";
+import type { Collector } from "./collector.ts";
 
 export function createHandler(
-  source: { readRateLimits(): Promise<unknown> },
-  cacheTtlMs: number,
-  logger: Logger = log,
-  now: () => number = () => performance.now(),
+  collectors: Record<string, Collector>,
 ): (request: Request) => Promise<Response> {
-  let cached: { usage: Usage; expiresAt: number } | undefined;
-  let pending: Promise<Usage> | undefined;
+  const sources = Object.values(collectors);
 
-  async function readUsage(): Promise<Usage> {
-    if (cached && now() < cached.expiresAt) return cached.usage;
-    if (pending) return pending;
-    pending = (async () => {
-      const usage = rateLimitsUsage(await source.readRateLimits());
-      cached = { usage, expiresAt: now() + cacheTtlMs };
-      return usage;
-    })();
-    try {
-      return await pending;
-    } finally {
-      pending = undefined;
-    }
+  async function metrics(): Promise<Response> {
+    const parts = await Promise.all(sources.map((source) => source.metrics()));
+    return new Response(parts.join(""), {
+      headers: { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" },
+    });
   }
 
+  async function usage(): Promise<Response> {
+    const entries = await Promise.all(
+      Object.entries(collectors).map(async ([name, source]) =>
+        [name, await source.snapshot()] as const
+      ),
+    );
+    const available = entries.some(([, { usage }]) => usage !== null);
+    return Response.json(Object.fromEntries(entries), {
+      status: available ? 200 : 502,
+    });
+  }
+
+  async function ready(): Promise<Response> {
+    const results = await Promise.all(sources.map((source) => source.ready()));
+    return results.every(Boolean)
+      ? new Response("ready\n")
+      : new Response("not ready\n", { status: 503 });
+  }
+
+  const routes = new Map<string, () => Response | Promise<Response>>([
+    ["/metrics", metrics],
+    ["/usage", usage],
+    ["/healthz", () => new Response("ok\n")],
+    ["/readyz", ready],
+  ]);
+
   return async (request) => {
-    const path = new URL(request.url).pathname;
-    if (path !== "/metrics" && path !== "/usage") {
-      return new Response("Not found\n", { status: 404 });
-    }
+    const route = routes.get(new URL(request.url).pathname);
+    if (!route) return new Response("Not found\n", { status: 404 });
     if (request.method !== "GET") {
       return new Response("Method not allowed\n", {
         status: 405,
         headers: { Allow: "GET" },
       });
     }
-    if (path === "/usage") {
-      try {
-        return Response.json(await readUsage());
-      } catch (e) {
-        logger("usage_failed", { error: String(e) });
-        return Response.json({ error: "Usage collection failed" }, {
-          status: 502,
-        });
-      }
-    }
-    let metrics = "";
-    let success = 0;
-    const started = performance.now();
-    try {
-      metrics = usageMetrics(await readUsage());
-      success = 1;
-    } catch (e) {
-      logger("scrape_failed", { error: String(e) });
-    }
-    metrics +=
-      "# HELP codex_usage_scrape_success Whether usage collection succeeded.\n";
-    metrics += "# TYPE codex_usage_scrape_success gauge\n";
-    metrics += `codex_usage_scrape_success ${success}\n`;
-    metrics +=
-      "# HELP codex_usage_scrape_duration_seconds Usage collection duration.\n";
-    metrics += "# TYPE codex_usage_scrape_duration_seconds gauge\n";
-    metrics += `codex_usage_scrape_duration_seconds ${
-      (performance.now() - started) / 1000
-    }\n`;
-    return new Response(metrics, {
-      headers: { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" },
-    });
+    return await route();
   };
 }

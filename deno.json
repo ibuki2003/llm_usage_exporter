@@ -1,6 +1,6 @@
 {
   "tasks": {
-    "start": "deno run --allow-read --allow-net --allow-run main.ts",
+    "start": "deno run --allow-env=HOME --allow-read --allow-net --allow-run main.ts",
     "check": "deno check main.ts"
   },
   "imports": {
